@@ -1,94 +1,95 @@
-name: Go Client Tests
+name: RouterOS compatibility
 on:
   pull_request:
-    branches:
-      - 'main'
-      - 'devel'
     paths:
-      - 'main.go'
-      - 'routeros/*.go'
-      - '.github/workflows/*.yml'
+      - '**.go'
+      - go.mod
+      - go.sum
+      - .github/chr-versions.json
+      - .github/workflows/module_testing.yml
+      - scripts/chr.sh
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 5 * * 1'
+permissions:
+  contents: read
+concurrency:
+  group: chr-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  build:
-    name: Build
-    runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.experimental }}
-    strategy:
-      matrix:
-        experimental: [false]
-        os: [ubuntu-latest]
-        routeros_version:
-          - "7.12"
-          - "7.15"
-          - "7.16"
-
+  matrix:
+    runs-on: ubuntu-latest
+    outputs:
+      versions: ${{ steps.matrix.outputs.versions }}
     steps:
-      - name: Container check
+      - uses: actions/checkout@v6
+      - id: matrix
+        name: Read supported RouterOS versions
         run: |
-          echo "Wait for the container to finish launching..."
-          while true; do
-            docker logs ${{ job.services.routeros.id }} 2>&1 | grep MikroTik && break
-            # docker logs ${{ job.services.routeros.id }} 2>&1
-            echo "waiting..."
-            sleep 10
-          done
-
-      - name: Check out code into the Go module directory
-        uses: actions/checkout@v6
-
-      - name: Cache restore
-        uses: actions/cache/restore@v5
+          jq -e 'length == 2 and ([.[].channel] | sort == ["long-term", "stable"]) and all(.[]; .version | test("^7\\.[0-9]+\\.[0-9]+$"))' .github/chr-versions.json
+          echo "versions=$(jq -c . .github/chr-versions.json)" >> "$GITHUB_OUTPUT"
+  acceptance:
+    name: RouterOS ${{ matrix.channel }} (${{ matrix.version }})
+    needs: matrix
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.matrix.outputs.versions) }}
+    env:
+      ROS_HOSTURL: https://127.0.0.1:18443
+      ROS_USERNAME: admin
+      ROS_PASSWORD: RouterTest1!
+      ROS_INSECURE: 'true'
+      ROS_VERSION: ${{ matrix.version }}
+      ROS_API_PORT: '18729'
+      ROS_API_PLAIN_PORT: '18728'
+      ROS_REST_PORT: '18443'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
         with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: ${{ runner.os }}-go-${{ hashFiles('**/go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-go-
-
-      - name: Setup Go environment
-        uses: actions/setup-go@v6
+          go-version-file: go.mod
+          cache: true
+      - uses: hashicorp/setup-terraform@v4
         with:
-          go-version: 1.25
-        id: go  
-  
-      - name: Get dependencies
-        run: | 
-          go mod download
-
-      - name: Build
-        run: go build -v .
-
-      - name: Preparing RouterOS for testing
+          terraform_wrapper: false
+      - name: Set disposable VM directory
+        run: echo "CHR_WORKDIR=$RUNNER_TEMP/chr" >> "$GITHUB_ENV"
+      - name: Install QEMU and enable KVM
         run: |
-          go run .github/scripts/setup_routeros.go
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86
+          sudo chmod a+rw /dev/kvm
+      - uses: actions/cache@v5
+        with:
+          path: .cache/chr
+          key: chr-${{ runner.os }}-${{ runner.arch }}-${{ matrix.version }}
+      - name: Boot isolated CHR
         env:
-          ROS_USERNAME: admin
-          ROS_PASSWORD: ''
-          ROS_IP_ADDRESS: 127.0.0.1
-
-      - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v4
-
-      - name: Run client tests
-        run: go test -timeout 30m -v ./routeros
+          CHR_VERSION: ${{ matrix.version }}
+        run: bash scripts/chr.sh start "$CHR_VERSION"
+      - name: Prepare test interfaces and API services
+        timeout-minutes: 8
+        run: go run ./tools/testenv
+      - name: Acceptance tests over classic API and REST
         env:
-          ROS_HOSTURL: https://127.0.0.1
-          ROS_USERNAME: admin
-          ROS_PASSWORD: ''
-          ROS_INSECURE: true
-          TF_ACC: 1
-          ROS_VERSION: ${{ matrix.routeros_version }}
-
-    services:
-      routeros:
-        image: vaerhme/routeros:v${{ matrix.routeros_version }}
-        ports:
-          - 443:443
-          - 8728:8728
-          - 8729:8729
-        options: >-
-          --cap-add=NET_ADMIN
-          --entrypoint /routeros/entrypoint_with_four_interfaces.sh
-          --device /dev/net/tun
-          --device /dev/kvm
+          TF_ACC: '1'
+        # The suite mutates shared device settings and process-wide transport
+        # configuration, so tests sharing this VM must execute serially.
+        run: |
+          set -o pipefail
+          go test ./routeros -json -count=1 -parallel=1 -timeout=75m | tee "$CHR_WORKDIR/acceptance.jsonl"
+      - name: Stop CHR
+        if: always()
+        run: bash scripts/chr.sh stop
+      - name: Keep test results and serial console
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: chr-${{ matrix.channel }}-${{ matrix.version }}
+          path: ${{ runner.temp }}/chr/
+          if-no-files-found: ignore

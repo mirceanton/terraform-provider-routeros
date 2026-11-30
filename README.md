@@ -1,5 +1,10 @@
 # Terraform Provider RouterOS
 
+This is the `mirceanton` maintenance fork. Stable and long-term compatibility
+work is in progress; see [compatibility and testing](docs/compatibility.md).
+The upstream installation examples below still refer to upstream releases until
+this fork publishes its first validated release.
+
 ![module testing workflow](https://github.com/GNewbury1/terraform-provider-routeros/actions/workflows/release.yml/badge.svg?branch=main)
 
 **Note**: In release 1.43, the resource schemas have been changed:

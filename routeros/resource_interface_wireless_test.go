@@ -10,8 +10,7 @@ import (
 const testInterfaceWireless = "routeros_interface_wireless.test"
 
 func TestAccInterfaceWirelessTest_basic(t *testing.T) {
-	t.Logf("A device with WiFi interface is required for the test")
-	return
+	t.Skip("Requires a physical WiFi interface; unavailable on CHR")
 
 	for _, name := range testNames {
 		t.Run(name, func(t *testing.T) {

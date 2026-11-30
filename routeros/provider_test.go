@@ -3,7 +3,9 @@ package routeros
 import (
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -18,7 +20,6 @@ var testAccProvider *schema.Provider
 var testAccProviderFactories map[string]func() (*schema.Provider, error)
 var testNames = []string{"API", "REST"}
 
-var reHost = regexp.MustCompile(`^(?:\S+://)?(\S+?)(?::\d+)*$`)
 var reVersion = regexp.MustCompile(`\d+`)
 
 var providerConfig = `
@@ -28,6 +29,12 @@ provider "routeros" {
 `
 
 func init() {
+	// Serialization unit tests need a version even without a device. Acceptance
+	// tests must supply their actual target version rather than this fixture.
+	RouterOSVersion = os.Getenv("ROS_VERSION")
+	if RouterOSVersion == "" && os.Getenv("TF_ACC") != "1" {
+		RouterOSVersion = "7.25.2"
+	}
 	testAccProvider = Provider()
 	testAccProviderFactories = map[string]func() (*schema.Provider, error){
 		"routeros": func() (*schema.Provider, error) {
@@ -42,6 +49,9 @@ func testCheckMinVersion(t *testing.T, version string) bool {
 
 	if RouterOSVersion == "" {
 		RouterOSVersion = os.Getenv("ROS_VERSION")
+		if RouterOSVersion == "" && os.Getenv("TF_ACC") != "1" {
+			t.Skip("RouterOS version gates require acceptance testing")
+		}
 	}
 
 	current, err := parseRouterOSVersion(RouterOSVersion)
@@ -63,6 +73,9 @@ func testCheckMaxVersion(t *testing.T, version string) bool {
 
 	if RouterOSVersion == "" {
 		RouterOSVersion = os.Getenv("ROS_VERSION")
+		if RouterOSVersion == "" && os.Getenv("TF_ACC") != "1" {
+			t.Skip("RouterOS version gates require acceptance testing")
+		}
 	}
 
 	current, err := parseRouterOSVersion(RouterOSVersion)
@@ -117,24 +130,60 @@ func TestCheckMinVersion(t *testing.T) {
 	}
 }
 
+func testTransportURL(t *testing.T, scheme string) string {
+	t.Helper()
+	raw := os.Getenv("ROS_HOSTURL")
+	if !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	host, err := url.Parse(raw)
+	if err != nil || host.Hostname() == "" {
+		t.Fatal("ROS_HOSTURL must contain a valid hostname")
+	}
+	port := ""
+	switch scheme {
+	case "api":
+		port = os.Getenv("ROS_API_PLAIN_PORT")
+	case "apis":
+		port = os.Getenv("ROS_API_PORT")
+	case "https":
+		port = os.Getenv("ROS_REST_PORT")
+	default:
+		t.Fatalf("Unsupported test transport %q", scheme)
+	}
+	if port == "" && host.Scheme == scheme {
+		port = host.Port()
+	}
+	address := host.Hostname()
+	if port != "" {
+		address = net.JoinHostPort(address, port)
+	} else if strings.Contains(address, ":") {
+		address = "[" + address + "]"
+	}
+	return scheme + "://" + address
+}
+
 func testSetTransportEnv(t *testing.T, testName string) {
-	host := reHost.FindStringSubmatch(os.Getenv("ROS_HOSTURL"))
+	t.Helper()
+	scheme := ""
 	switch {
 	case strings.Contains(testName, "API"):
-		if err := os.Setenv("ROS_HOSTURL", "apis://"+host[1]); err != nil {
-			t.Error(err)
-		}
+		scheme = "apis"
 	case strings.Contains(testName, "REST"):
-		if err := os.Setenv("ROS_HOSTURL", "https://"+host[1]); err != nil {
-			t.Error(err)
-		}
+		scheme = "https"
 	default:
-		t.Fatal("Unsupported test name format. The test must have the suffix API or REST.")
+		t.Fatal("The test must have the suffix API or REST")
 	}
-
+	if err := os.Setenv("ROS_HOSTURL", testTransportURL(t, scheme)); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func testAccPreCheck(t *testing.T) {
+	t.Helper()
+	if os.Getenv("TF_ACC") != "1" {
+		t.Skip("Set TF_ACC=1 to run tests against a disposable RouterOS instance")
+	}
 	if os.Getenv("ROS_HOSTURL") == "" ||
 		os.Getenv("ROS_USERNAME") == "" {
 		t.Fatal("Environment variables (ROS_HOSTURL & ROS_USERNAME) must be set for testing")

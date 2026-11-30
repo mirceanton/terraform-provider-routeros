@@ -5,12 +5,15 @@ ifeq ($(OS),Windows_NT)
 	EXT := .exe
 endif
 
-.PHONY: docs debug
+.PHONY: docs debug test test-acceptance
 
 all: docs tfformat compile checksum clean
 
 test:
-	go test -timeout 30s github.com/terraform-routeros/terraform-provider-routeros
+	go test -race ./... -count=1 -timeout=5m
+
+test-acceptance:
+	TF_ACC=1 go test ./routeros -v -count=1 -parallel=1 -timeout=75m
 
 docs:
 	go generate ./...
