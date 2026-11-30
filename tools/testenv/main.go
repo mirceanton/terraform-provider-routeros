@@ -48,7 +48,7 @@ func prepare() error {
 	if err := run(bootstrap, "/ip/address/add", "=address=10.0.3.15/24", "=interface=ether5"); err != nil {
 		return err
 	}
-	if err := run(bootstrap, "/user/set", "=numbers=admin", "=password="+password); err != nil {
+	if err := run(bootstrap, "/user/set", "=.id=admin", "=password="+password); err != nil {
 		return err
 	}
 
@@ -71,9 +71,9 @@ func prepare() error {
 	log.Printf("Preparing RouterOS %s on dedicated ether5 management interface", version)
 	commands := [][]string{
 		{"/certificate/add", "=name=ci-ssl", "=common-name=localhost", "=key-size=prime256v1"},
-		{"/certificate/sign", "=numbers=ci-ssl"},
-		{"/ip/service/set", "=numbers=www-ssl", "=disabled=no", "=certificate=ci-ssl"},
-		{"/ip/service/set", "=numbers=api-ssl", "=disabled=no", "=certificate=ci-ssl"},
+		{"/certificate/sign", "=.id=ci-ssl"},
+		{"/ip/service/set", "=.id=www-ssl", "=disabled=no", "=certificate=ci-ssl"},
+		{"/ip/service/set", "=.id=api-ssl", "=disabled=no", "=certificate=ci-ssl"},
 		{"/interface/bridge/add", "=name=bridge"},
 		{"/ip/pool/add", "=name=dhcp", "=ranges=192.168.88.100-192.168.88.200"},
 		{"/interface/wireguard/add", "=name=wg1"},
