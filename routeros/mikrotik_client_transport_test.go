@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"testing"
 	"time"
@@ -61,18 +62,25 @@ func newRestClient(ctx context.Context, hostUrl, user, pass string) *RestClient 
 func TestClientTransport_SendRequest(t *testing.T) {
 	testAccPreCheck(t)
 	ctx := context.Background()
-	host := reHost.FindStringSubmatch(os.Getenv("ROS_HOSTURL"))[1]
+	plainURL, _ := url.Parse(testTransportURL(t, "api"))
+	tlsURL, _ := url.Parse(testTransportURL(t, "apis"))
+	if plainURL.Port() == "" {
+		plainURL.Host += ":8728"
+	}
+	if tlsURL.Port() == "" {
+		tlsURL.Host += ":8729"
+	}
 	user := os.Getenv("ROS_USERNAME")
 	pass := os.Getenv("ROS_PASSWORD")
-	api, err := newApiClient(ctx, host+":8728", user, pass, false)
+	api, err := newApiClient(ctx, plainURL.Host, user, pass, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	apis, err := newApiClient(ctx, host+":8729", user, pass, true)
+	apis, err := newApiClient(ctx, tlsURL.Host, user, pass, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rest := newRestClient(ctx, "https://"+host+":443", user, pass)
+	rest := newRestClient(ctx, testTransportURL(t, "https"), user, pass)
 
 	type fields struct {
 		Transport TransportType

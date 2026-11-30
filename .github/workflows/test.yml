@@ -1,0 +1,22 @@
+name: Unit tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build provider
+        run: go build -o /tmp/terraform-provider-routeros .
+      - name: Unit tests
+        run: go test -race ./... -count=1 -timeout=5m
